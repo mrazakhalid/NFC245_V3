@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Advanced NFC Multi-Tool</title>
+    <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
     <style>
         :root {
             --primary: #2563eb;
@@ -15,6 +16,7 @@
             --border: #334155;
             --accent: #10b981;
             --danger: #ef4444;
+            --preview-bg: #090d16;
         }
 
         * {
@@ -44,7 +46,7 @@
             overflow: hidden;
             display: flex;
             flex-direction: column;
-            min-height: 600px;
+            min-height: 620px;
         }
 
         /* Views */
@@ -112,12 +114,6 @@
             background: rgba(37, 99, 235, 0.1);
         }
 
-        .service-btn svg {
-            width: 24px;
-            height: 24px;
-            stroke: var(--primary);
-        }
-
         /* Action View / Input Screen */
         .action-header {
             display: flex;
@@ -181,6 +177,32 @@
             margin-top: 2px;
         }
 
+        /* Preview Box CSS */
+        .preview-container {
+            background: var(--preview-bg);
+            border: 1px dashed var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            margin-bottom: 18px;
+        }
+        
+        .preview-header {
+            font-size: 10px;
+            color: var(--accent);
+            text-transform: uppercase;
+            font-weight: 700;
+            margin-bottom: 6px;
+            letter-spacing: 1px;
+        }
+
+        .preview-content {
+            font-family: monospace;
+            font-size: 12px;
+            color: #38bdf8;
+            word-break: break-all;
+            white-space: pre-wrap;
+        }
+
         /* Utility Buttons */
         .btn {
             width: 100%;
@@ -196,6 +218,8 @@
 
         .btn-primary { background-color: var(--primary); color: #fff; }
         .btn-primary:hover { background-color: var(--primary-hover); }
+        .btn-secondary { background-color: rgba(255, 255, 255, 0.1); color: var(--text); border: 1px solid var(--border); }
+        .btn-secondary:hover { background-color: rgba(255, 255, 255, 0.15); }
         .btn-danger { background-color: var(--danger); color: #fff; margin-top: 10px;}
         
         /* Status Banner */
@@ -210,6 +234,18 @@
         .status-info { background: rgba(37, 99, 235, 0.15); color: #60a5fa; border: 1px solid #2563eb; }
         .status-success { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid #10b981; }
         .status-error { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid #ef4444; }
+
+        /* QR Scanner Frame overlay style */
+        #qr-reader-container {
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 15px;
+            border: 1px solid var(--border);
+            padding: 10px;
+            border-radius: 8px;
+            background: #000;
+        }
     </style>
 </head>
 <body>
@@ -256,12 +292,17 @@
 
     <div id="action-view" class="view">
         <div class="action-header">
-            <button class="back-btn" onclick="goBack()">&larr; Main Menu</button>
+            <button class="back-btn" onclick="goBack()">← Main Menu</button>
             <h3 id="service-title" style="margin-left: auto;">Configure Service</h3>
         </div>
 
-        <div id="inputs-container" style="flex-grow: 1;">
+        <div id="inputs-container" style="display: contents;">
             </div>
+
+        <div class="preview-container">
+            <div class="preview-header">NFC Write Payload Preview</div>
+            <div class="preview-content" id="nfc-preview-payload">No active data</div>
+        </div>
 
         <div id="status-log"></div>
 
@@ -273,6 +314,7 @@
 <script>
     // System Lock Configuration
     const ACCESS_HASH = "Zxc@3#1Zx@321$%(@&FS";
+    let qrScannerInstance = null;
     
     function checkPasskey() {
         const pin = document.getElementById('passkey-input').value;
@@ -292,17 +334,18 @@
             fields: `
                 <div class="form-group">
                     <label>Google Maps Link</label>
-                    <input type="url" id="gmap-url" placeholder="https://maps.app.goo.gl/..." required>
+                    <input type="url" id="gmap-url" placeholder="https://maps.app.goo.gl/..." required oninput="triggerPreviewUpdate()">
                     <div class="helper-text">
                         <strong>How to get Review Link:</strong><br>
-                        1. Search your business on Google.<br>
+                        1. Search your business on Google Maps.<br>
                         2. Click "Get more reviews" or find the "Write a review" link.<br>
                         3. Copy that exact full URL or shortened maps.app link and paste it here.
                     </div>
                 </div>
             `,
             buildRecord: () => {
-                return { type: "url", value: document.getElementById('gmap-url').value };
+                const el = document.getElementById('gmap-url');
+                return { type: "url", value: el ? el.value : "" };
             }
         },
         socials: {
@@ -311,7 +354,7 @@
             fields: `
                 <div class="form-group">
                     <label>Platform</label>
-                    <select id="social-platform" onchange="adjustSocialHint()">
+                    <select id="social-platform" onchange="adjustSocialHint(); triggerPreviewUpdate();">
                         <option value="yt">YouTube (Auto-Subscribe)</option>
                         <option value="x">X / Twitter (Interact)</option>
                         <option value="fb">Facebook Profile</option>
@@ -327,13 +370,19 @@
                 </div>
                 <div class="form-group">
                     <label id="social-label">Username / Channel ID</label>
-                    <input type="text" id="social-handle" placeholder="e.g. ChannelID or Username" required>
+                    <input type="text" id="social-handle" placeholder="e.g. ChannelID or Username" required oninput="triggerPreviewUpdate()">
                     <div class="helper-text" id="social-hint">For YouTube Auto-Sub, use your Channel ID (e.g. UCxxxxxxxxx).</div>
                 </div>
             `,
             buildRecord: () => {
-                const platform = document.getElementById('social-platform').value;
-                const handle = document.getElementById('social-handle').value.trim();
+                const platEl = document.getElementById('social-platform');
+                const handleEl = document.getElementById('social-handle');
+                if(!platEl || !handleEl) return { type: "url", value: "" };
+
+                const platform = platEl.value;
+                const handle = handleEl.value.trim();
+                if(!handle) return { type: "url", value: "" };
+
                 let url = "";
                 if(platform === 'yt') url = `https://www.youtube.com/channel/${handle}?sub_confirmation=1`;
                 else if(platform === 'x') url = `https://x.com/${handle}`;
@@ -353,17 +402,24 @@
             title: "Wi-Fi Hotspot",
             btnText: "Write Wi-Fi Data",
             fields: `
+                <div style="margin-bottom:15px;">
+                    <button type="button" class="btn btn-secondary" onclick="toggleQrReader()" style="padding:10px 14px; font-size:13px;">📸 Scan Wi-Fi QR Code</button>
+                </div>
+                <div id="qr-reader-container">
+                    <div id="qr-reader" style="width: 100%;"></div>
+                    <button type="button" class="btn btn-danger" onclick="stopQrScanning()" style="padding:6px; margin:0; font-size:11px; width:auto; align-self:flex-end;">Cancel Scan</button>
+                </div>
                 <div class="form-group">
                     <label>Network Name (SSID)</label>
-                    <input type="text" id="wifi-ssid" placeholder="HomeNetwork" required>
+                    <input type="text" id="wifi-ssid" placeholder="HomeNetwork" required oninput="triggerPreviewUpdate()">
                 </div>
                 <div class="form-group">
                     <label>Password</label>
-                    <input type="password" id="wifi-pass" placeholder="Network Password">
+                    <input type="text" id="wifi-pass" placeholder="Network Password" oninput="triggerPreviewUpdate()">
                 </div>
                 <div class="form-group">
                     <label>Encryption Type</label>
-                    <select id="wifi-type">
+                    <select id="wifi-type" onchange="triggerPreviewUpdate()">
                         <option value="WPA">WPA/WPA2</option>
                         <option value="WEP">WEP</option>
                         <option value="nopass">Unsecured (Open)</option>
@@ -371,10 +427,14 @@
                 </div>
             `,
             buildRecord: () => {
-                const ssid = document.getElementById('wifi-ssid').value;
-                const pass = document.getElementById('wifi-pass').value;
-                const type = document.getElementById('wifi-type').value;
-                // Standard Android/iOS WiFi Credential Format
+                const ssidEl = document.getElementById('wifi-ssid');
+                const passEl = document.getElementById('wifi-pass');
+                const typeEl = document.getElementById('wifi-type');
+                if(!ssidEl) return { type: "mime", mimeType: "application/vnd.wfa.wsc", value: "" };
+
+                const ssid = ssidEl.value;
+                const pass = passEl ? passEl.value : "";
+                const type = typeEl ? typeEl.value : "WPA";
                 return { type: "mime", mimeType: "application/vnd.wfa.wsc", value: `WIFI:T:${type};S:${ssid};P:${pass};;` };
             }
         },
@@ -384,11 +444,12 @@
             fields: `
                 <div class="form-group">
                     <label>Text Message</label>
-                    <textarea id="text-data" rows="4" placeholder="Type secret notes, details, etc..." required></textarea>
+                    <textarea id="text-data" rows="4" placeholder="Type secret notes, details, etc..." required oninput="triggerPreviewUpdate()"></textarea>
                 </div>
             `,
             buildRecord: () => {
-                return { type: "text", value: document.getElementById('text-data').value };
+                const el = document.getElementById('text-data');
+                return { type: "text", value: el ? el.value : "" };
             }
         },
         url: {
@@ -397,11 +458,12 @@
             fields: `
                 <div class="form-group">
                     <label>URL Address</label>
-                    <input type="url" id="custom-url" placeholder="https://example.com" required>
+                    <input type="url" id="custom-url" placeholder="https://example.com" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                return { type: "url", value: document.getElementById('custom-url').value };
+                const el = document.getElementById('custom-url');
+                return { type: "url", value: el ? el.value : "" };
             }
         },
         search: {
@@ -410,7 +472,7 @@
             fields: `
                 <div class="form-group">
                     <label>Target Platform</label>
-                    <select id="search-engine">
+                    <select id="search-engine" onchange="triggerPreviewUpdate()">
                         <option value="amazon">Amazon Search</option>
                         <option value="google">Google Search</option>
                         <option value="ebay">eBay Search</option>
@@ -419,12 +481,18 @@
                 </div>
                 <div class="form-group">
                     <label>Search Query (Item/Topic)</label>
-                    <input type="text" id="search-query" placeholder="e.g. power bank" required>
+                    <input type="text" id="search-query" placeholder="e.g. power bank" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                const platform = document.getElementById('search-engine').value;
-                const query = encodeURIComponent(document.getElementById('search-query').value);
+                const engineEl = document.getElementById('search-engine');
+                const queryEl = document.getElementById('search-query');
+                if(!engineEl || !queryEl) return { type: "url", value: "" };
+
+                const platform = engineEl.value;
+                const query = encodeURIComponent(queryEl.value);
+                if(!queryEl.value) return { type: "url", value: "" };
+
                 let searchUrl = "";
                 if(platform === 'amazon') searchUrl = `https://www.amazon.com/s?k=${query}`;
                 else if(platform === 'google') searchUrl = `https://www.google.com/search?q=${query}`;
@@ -439,11 +507,12 @@
             fields: `
                 <div class="form-group">
                     <label>Direct Video URL</label>
-                    <input type="url" id="video-url" placeholder="e.g. https://www.youtube.com/watch?v=xxxxxx" required>
+                    <input type="url" id="video-url" placeholder="e.g. https://www.youtube.com/watch?v=xxxxxx" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                return { type: "url", value: document.getElementById('video-url').value };
+                const el = document.getElementById('video-url');
+                return { type: "url", value: el ? el.value : "" };
             }
         },
         file: {
@@ -452,11 +521,12 @@
             fields: `
                 <div class="form-group">
                     <label>Hosted File Link (Drive, Dropbox, S3)</label>
-                    <input type="url" id="file-url" placeholder="https://drive.google.com/..." required>
+                    <input type="url" id="file-url" placeholder="https://drive.google.com/..." required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                return { type: "url", value: document.getElementById('file-url').value };
+                const el = document.getElementById('file-url');
+                return { type: "url", value: el ? el.value : "" };
             }
         },
         app: {
@@ -465,32 +535,33 @@
             fields: `
                 <div class="form-group">
                     <label>App Package Name (Android ID)</label>
-                    <input type="text" id="app-package" placeholder="e.g. com.miniclip.eightballpool" required>
+                    <input type="text" id="app-package" placeholder="e.g. com.miniclip.eightballpool" required oninput="triggerPreviewUpdate()">
                     <div class="helper-text">Launches the app on the phone directly when tapped, or redirects to Play Store.</div>
                 </div>
             `,
             buildRecord: () => {
-                return { type: "external", recordType: "android.com:pkg", value: document.getElementById('app-package').value };
+                const el = document.getElementById('app-package');
+                return { type: "external", recordType: "android.com:pkg", value: el ? el.value : "" };
             }
         },
         contact: {
             title: "vCard Contact File",
             btnText: "Write Contact Card",
             fields: `
-                <div class="form-group"><label>Full Name</label><input type="text" id="vcard-name" required></div>
-                <div class="form-group"><label>Company</label><input type="text" id="vcard-org"></div>
-                <div class="form-group"><label>Work Address</label><input type="text" id="vcard-addr"></div>
-                <div class="form-group"><label>Phone Number</label><input type="tel" id="vcard-phone" required></div>
-                <div class="form-group"><label>Email Address</label><input type="email" id="vcard-email"></div>
-                <div class="form-group"><label>Website</label><input type="url" id="vcard-web"></div>
+                <div class="form-group"><label>Full Name</label><input type="text" id="vcard-name" required oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Company</label><input type="text" id="vcard-org" oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Work Address</label><input type="text" id="vcard-addr" oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Phone Number</label><input type="tel" id="vcard-phone" required oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Email Address</label><input type="email" id="vcard-email" oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Website</label><input type="url" id="vcard-web" oninput="triggerPreviewUpdate()"></div>
             `,
             buildRecord: () => {
-                const name = document.getElementById('vcard-name').value;
-                const org = document.getElementById('vcard-org').value;
-                const addr = document.getElementById('vcard-addr').value;
-                const phone = document.getElementById('vcard-phone').value;
-                const email = document.getElementById('vcard-email').value;
-                const web = document.getElementById('vcard-web').value;
+                const name = document.getElementById('vcard-name')?.value || "";
+                const org = document.getElementById('vcard-org')?.value || "";
+                const addr = document.getElementById('vcard-addr')?.value || "";
+                const phone = document.getElementById('vcard-phone')?.value || "";
+                const email = document.getElementById('vcard-email')?.value || "";
+                const web = document.getElementById('vcard-web')?.value || "";
                 
                 const vcard = `BEGIN:VCARD\nVERSION:3.0\nN:${name}\nORG:${org}\nADR:;;${addr}\nTEL:${phone}\nEMAIL:${email}\nURL:${web}\nEND:VCARD`;
                 return { type: "mime", mimeType: "text/vcard", value: vcard };
@@ -502,11 +573,12 @@
             fields: `
                 <div class="form-group">
                     <label>Phone Number</label>
-                    <input type="tel" id="tel-num" placeholder="+1234567890" required>
+                    <input type="tel" id="tel-num" placeholder="+1234567890" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                return { type: "url", value: `tel:${document.getElementById('tel-num').value}` };
+                const el = document.getElementById('tel-num');
+                return { type: "url", value: el && el.value ? `tel:${el.value}` : "" };
             }
         },
         whatsapp: {
@@ -515,16 +587,20 @@
             fields: `
                 <div class="form-group">
                     <label>Phone Number (Include Country Code)</label>
-                    <input type="tel" id="wa-num" placeholder="923001234567" required>
+                    <input type="tel" id="wa-num" placeholder="923001234567" required oninput="triggerPreviewUpdate()">
                 </div>
                 <div class="form-group">
                     <label>Pre-filled Custom Message</label>
-                    <input type="text" id="wa-msg" placeholder="Hello! I tapped your tag.">
+                    <input type="text" id="wa-msg" placeholder="Hello! I tapped your tag." oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                const num = document.getElementById('wa-num').value.replace(/\D/g,'');
-                const text = encodeURIComponent(document.getElementById('wa-msg').value);
+                const numEl = document.getElementById('wa-num');
+                const msgEl = document.getElementById('wa-msg');
+                if(!numEl) return { type: "url", value: "" };
+
+                const num = numEl.value.replace(/\D/g,'');
+                const text = msgEl ? encodeURIComponent(msgEl.value) : "";
                 return { type: "url", value: `https://wa.me/${num}?text=${text}` };
             }
         },
@@ -534,16 +610,20 @@
             fields: `
                 <div class="form-group">
                     <label>Phone Number</label>
-                    <input type="tel" id="sms-num" placeholder="+92xxxxxxxx" required>
+                    <input type="tel" id="sms-num" placeholder="+92xxxxxxxx" required oninput="triggerPreviewUpdate()">
                 </div>
                 <div class="form-group">
                     <label>Default Message Body</label>
-                    <input type="text" id="sms-body" placeholder="Your pre-set text message">
+                    <input type="text" id="sms-body" placeholder="Your pre-set text message" oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                const num = document.getElementById('sms-num').value;
-                const msg = encodeURIComponent(document.getElementById('sms-body').value);
+                const numEl = document.getElementById('sms-num');
+                const bodyEl = document.getElementById('sms-body');
+                if(!numEl) return { type: "url", value: "" };
+
+                const num = numEl.value;
+                const msg = bodyEl ? encodeURIComponent(bodyEl.value) : "";
                 return { type: "url", value: `sms:${num}?body=${msg}` };
             }
         },
@@ -553,17 +633,18 @@
             fields: `
                 <div class="form-group">
                     <label>Latitude</label>
-                    <input type="text" id="geo-lat" placeholder="e.g. 31.5204" required>
+                    <input type="text" id="geo-lat" placeholder="e.g. 31.5204" required oninput="triggerPreviewUpdate()">
                 </div>
                 <div class="form-group">
                     <label>Longitude</label>
-                    <input type="text" id="geo-lon" placeholder="e.g. 74.3587" required>
+                    <input type="text" id="geo-lon" placeholder="e.g. 74.3587" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                const lat = document.getElementById('geo-lat').value;
-                const lon = document.getElementById('geo-lon').value;
-                return { type: "url", value: `geo:${lat},${lon}` };
+                const latEl = document.getElementById('geo-lat');
+                const lonEl = document.getElementById('geo-lon');
+                if(!latEl || !lonEl || !latEl.value || !lonEl.value) return { type: "url", value: "" };
+                return { type: "url", value: `geo:${latEl.value},${lonEl.value}` };
             }
         },
         destination: {
@@ -572,11 +653,13 @@
             fields: `
                 <div class="form-group">
                     <label>Destination Location Name or Address</label>
-                    <input type="text" id="nav-address" placeholder="e.g. Lahore Motorway Toll Plaza" required>
+                    <input type="text" id="nav-address" placeholder="e.g. Lahore Motorway Toll Plaza" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                const address = encodeURIComponent(document.getElementById('nav-address').value);
+                const el = document.getElementById('nav-address');
+                if(!el || !el.value) return { type: "url", value: "" };
+                const address = encodeURIComponent(el.value);
                 return { type: "url", value: `https://www.google.com/maps/dir/?api=1&destination=${address}` };
             }
         },
@@ -584,14 +667,14 @@
             title: "Emergency Profile",
             btnText: "Write ICE Details",
             fields: `
-                <div class="form-group"><label>In Case of Emergency (ICE) Contact</label><input type="text" id="ice-contact" placeholder="Name & Phone" required></div>
-                <div class="form-group"><label>Allergies / Critical Illnesses</label><input type="text" id="ice-allergies"></div>
-                <div class="form-group"><label>Blood Group</label><input type="text" id="ice-blood"></div>
+                <div class="form-group"><label>In Case of Emergency (ICE) Contact</label><input type="text" id="ice-contact" placeholder="Name & Phone" required oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Allergies / Critical Illnesses</label><input type="text" id="ice-allergies" oninput="triggerPreviewUpdate()"></div>
+                <div class="form-group"><label>Blood Group</label><input type="text" id="ice-blood" oninput="triggerPreviewUpdate()"></div>
             `,
             buildRecord: () => {
-                const ice = document.getElementById('ice-contact').value;
-                const allergies = document.getElementById('ice-allergies').value;
-                const blood = document.getElementById('ice-blood').value;
+                const ice = document.getElementById('ice-contact')?.value || "";
+                const allergies = document.getElementById('ice-allergies')?.value || "";
+                const blood = document.getElementById('ice-blood')?.value || "";
                 return { type: "text", value: `EMERGENCY PROFILE:\nICE Contact: ${ice}\nAllergies: ${allergies}\nBlood Type: ${blood}` };
             }
         },
@@ -601,11 +684,12 @@
             fields: `
                 <div class="form-group">
                     <label>Bluetooth Device MAC Address</label>
-                    <input type="text" id="bt-mac" placeholder="00:11:22:33:FF:EE" required>
+                    <input type="text" id="bt-mac" placeholder="00:11:22:33:FF:EE" required oninput="triggerPreviewUpdate()">
                 </div>
             `,
             buildRecord: () => {
-                return { type: "mime", mimeType: "application/vnd.bluetooth.ep.oob", value: document.getElementById('bt-mac').value };
+                const el = document.getElementById('bt-mac');
+                return { type: "mime", mimeType: "application/vnd.bluetooth.ep.oob", value: el ? el.value : "" };
             }
         },
         erase: {
@@ -617,7 +701,7 @@
                 </div>
             `,
             buildRecord: () => {
-                return { eraseAction: true };
+                return { eraseAction: true, value: "[Format / Clean Command Queue]" };
             }
         }
     };
@@ -656,16 +740,107 @@
             actionBtn.onclick = writeNfcTag;
         }
 
-        // Hide Status log by default
         hideStatus();
+        triggerPreviewUpdate();
 
         document.getElementById('grid-view').classList.remove('active');
         document.getElementById('action-view').classList.add('active');
     }
 
     function goBack() {
+        stopQrScanning();
         document.getElementById('action-view').classList.remove('active');
         document.getElementById('grid-view').classList.add('active');
+    }
+
+    // Dynamic Live Preview Box Handler
+    function triggerPreviewUpdate() {
+        const previewBlock = document.getElementById('nfc-preview-payload');
+        if (!activeServiceId) return;
+        
+        const dataObj = services[activeServiceId].buildRecord();
+        
+        if (activeServiceId === 'erase') {
+            previewBlock.textContent = "⚙️ [Format Command]: Entire memory sectors of the tag will be initialized to 0.";
+            return;
+        }
+
+        if (!dataObj.value) {
+            previewBlock.textContent = "Waiting for input...";
+            return;
+        }
+
+        if (dataObj.type === "url") {
+            previewBlock.textContent = `https://www.merriam-webster.com/dictionary/record\n🔗 ${dataObj.value}`;
+        } else if (dataObj.type === "text") {
+            previewBlock.textContent = `[Text Record]\n📝 ${dataObj.value}`;
+        } else if (dataObj.type === "mime") {
+            previewBlock.textContent = `[MIME-Type: ${dataObj.mimeType}]\n📦 Data: ${dataObj.value}`;
+        } else if (dataObj.type === "external") {
+            previewBlock.textContent = `[External Package Identifier]\n📱 Scheme: ${dataObj.recordType}\nValue: ${dataObj.value}`;
+        }
+    }
+
+    // Wi-Fi QR Code Reader Core
+    function toggleQrReader() {
+        const qrContainer = document.getElementById('qr-reader-container');
+        if (qrContainer.style.display === 'flex') {
+            stopQrScanning();
+        } else {
+            qrContainer.style.display = 'flex';
+            qrScannerInstance = new Html5Qrcode("qr-reader");
+            qrScannerInstance.start(
+                { facingMode: "environment" }, 
+                { fps: 10, qrbox: 250 },
+                (decodedText) => {
+                    parseWifiQrCode(decodedText);
+                    stopQrScanning();
+                },
+                (errorMessage) => {
+                    // Failures in frame scan are standard as camera searches for context
+                }
+            ).catch(err => {
+                showStatus(`Camera access failed: ${err}`, 'error');
+                qrContainer.style.display = 'none';
+            });
+        }
+    }
+
+    function stopQrScanning() {
+        const qrContainer = document.getElementById('qr-reader-container');
+        if (qrScannerInstance) {
+            qrScannerInstance.stop().then(() => {
+                qrScannerInstance = null;
+                qrContainer.style.display = 'none';
+            }).catch(err => console.log(err));
+        } else {
+            qrContainer.style.display = 'none';
+        }
+    }
+
+    function parseWifiQrCode(rawString) {
+        // Typical structure: WIFI:S:MyNetwork;T:WPA;P:SecretPass;;
+        if (!rawString.startsWith("WIFI:")) {
+            showStatus("⚠️ Scanned QR is not a valid Wi-Fi credentials sticker.", "error");
+            return;
+        }
+        
+        const ssidMatch = rawString.match(/S:([^;]+);/);
+        const passMatch = rawString.match(/P:([^;]+);/);
+        const typeMatch = rawString.match(/T:([^;]+);/);
+
+        if (ssidMatch && ssidMatch[1]) document.getElementById('wifi-ssid').value = ssidMatch[1];
+        if (passMatch && passMatch[1]) document.getElementById('wifi-pass').value = passMatch[1];
+        if (typeMatch && typeMatch[1]) {
+            const parsedType = typeMatch[1].toUpperCase();
+            const typeSelector = document.getElementById('wifi-type');
+            if (parsedType.includes("WPA")) typeSelector.value = "WPA";
+            else if (parsedType.includes("WEP")) typeSelector.value = "WEP";
+            else typeSelector.value = "nopass";
+        }
+        
+        showStatus("✅ QR Scanned and Parsed Successfully!", "success");
+        triggerPreviewUpdate();
     }
 
     function showStatus(text, type = 'info') {
@@ -688,6 +863,11 @@
 
         try {
             const dataObj = services[activeServiceId].buildRecord();
+            if (!dataObj.value) {
+                showStatus("⚠️ Cannot write empty content to the tag.", "error");
+                return;
+            }
+
             let recordData = {};
 
             if (dataObj.type === "url") {
@@ -719,7 +899,6 @@
         try {
             showStatus("🧹 Hold the NFC tag close to your phone to clean and reset...", "info");
             const ndef = new NDEFReader();
-            // Writing an empty record effectively wipes typical NFC tags
             await ndef.write({ records: [] });
             showStatus("✅ NFC Tag cleared successfully!", "success");
         } catch (error) {
